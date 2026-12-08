@@ -71,6 +71,34 @@ The icon, in light and dark mode alike, is **sanitize.ico**: the app's card with
 - Slide previews are exported with PowerPoint, so they need PowerPoint on Windows; everything else works without it. Only the first 60 slides are shown.
 - A key made for a different deck is refused, with no way to force it.
 
+## Web version
+
+**python sanitize_web.py** serves Sanitize as a web page that can be hosted for anyone: open a deck, then choose **Mask Keywords**, **Mask All**, **Full Masking**, **Dummy Content** or **Restore**. It has no database and stores nothing.
+
+- **The deck and the key never reach the server.** The page runs **sanitize_pptx.py** itself, in the browser (Pyodide, Python in WebAssembly, loaded from cdn.jsdelivr.net). The server only hands out the page and the Python files. The page's security policy lets it talk to that server and the CDN, nowhere else.
+- Nothing is written to disk, kept in memory between requests or logged, on the server or in the browser. The masked deck and key exist only in the open tab until saved; leaving the page before saving them asks first.
+- **Slide previews are drawn in the browser** by **webapp/slide_svg.py**, from the deck itself: no PowerPoint, no upload. The slides show as the deck opened, the highlighted preview before masking, the masked or dummy deck as Prezlab will see it, and the restored deck with the slides to check for layout marked. Click a slide to see it large.
+  - They are close, not exact: text, bullets, tables, pictures, shapes, theme colors and backgrounds are drawn; gradients are drawn as one color, effects (shadows, glow, 3D) are left out, and fonts the browser doesn't have are replaced; where a replacement runs wider, that box's text is shrunk so no word splits across lines. Column, bar, line, area, pie and doughnut charts are drawn from the values saved in the deck; other charts, SmartArt and embedded objects show as labeled boxes.
+  - The first 200 slides are drawn. **Save a highlighted copy** still saves the preview to check in PowerPoint.
+- A key made for a different deck is refused, with no way to force it.
+
+| Setting | What it does |
+|---|---|
+| **HOST**, **PORT** | Where it listens. Default **127.0.0.1:8000** (this computer only); use **HOST=0.0.0.0** behind HTTPS when hosting. |
+| **ANTHROPIC_API_KEY** | Turns on **Dummy Content**. Without it the page works with **[X]** only. Needs **pip install -r requirements-web.txt**. |
+| **SANITIZE_ACCESS_CODE** | Optional. **Dummy Content** asks for this code, so the link alone can't spend API credits. |
+
+### Dummy Content (AI)
+
+All text, slide titles included, becomes realistic fictional text of about the same length instead of **[X]**, so designers lay out a believable deck. Chart numbers become placeholders, as in **--all**. The restore key puts the real text back exactly as with **[X]**.
+
+- **The AI never sees the deck's words.** For each text the page sends only where it sits (title, bullet, table cell, chart label, notes), its length in characters and words, its kind (text, number, date, percentage, currency, email, phone), letter case and script (Latin or Arabic). Numbers and dates go as patterns: **Q3 2024** is sent as **A9 9999**. **Show exactly what is sent** displays the full request before anything leaves.
+- The server rebuilds every request from that fixed list of fields and refuses anything else, so no deck text can pass through it. The one free-text field is the optional **Storyline**, sent as typed: describe a fictional setting, never the real client.
+- Claude Opus 5.5 writes the text, one invented company and storyline for the whole deck, in Arabic where the original is Arabic. A request Claude declines is retried on a fallback model.
+- Text with no reply shows **[X]**, and the page says how many. Dummy text that runs much longer than the original is cut at a word.
+- Edits to dummy text work like edits to **[X]**: retype it and that text comes back whole, in one formatting, and the slide is listed to check.
+- The PowerPoint add-in's C# port doesn't know dummy content yet: restore a dummy deck with this tool or the desktop app.
+
 ## Using it from other code
 
 These functions do the same work as the commands on files held in memory: decks and keys go in and come out as bytes, and nothing is read from or written to disk or printed. **sanitize_desktop.py** and **sanitize_app.py** are built on them.
@@ -83,6 +111,10 @@ The PowerPoint add-in does not run this file. It uses a C# port that lives with 
 | **mask_all(deck, name, keywords=None, titles=False)** | **--all** (**titles=True**: **--all --titles**) | **deck**, **key** (.xlsx), **notes**, **summary**, **messages** |
 | **mask_keywords(deck, keywords, name)** | **--keywords** | **deck**, **key** (.xlsx), **notes**, **summary**, **messages** |
 | **restore_deck(deck, key, force=False)** | **--restore** | **deck**, **summary**, **messages** |
+| **sanitize_dummy.dummy_plan(deck)** | (web: Dummy Content) | **request** (text shapes, the only part to send to an AI), **keys** (original text: keep it local) |
+| **sanitize_dummy.mask_dummy(deck, name, keys, replies)** | (web: Dummy Content) | same as **mask_all** |
+
+- **mask_all** also takes **dummy**, the text each masked piece shows instead of **[X]**; **mask_dummy** builds it from the AI's **replies** (**{id: [text per piece]}**). The key records the dummy text so restore recognizes it.
 
 - **keywords** is the keyword list as text, in the same format as keywords.txt. In **preview_deck** and **mask_all** it is optional and works like adding **--keywords** to the command: **None** (not an empty string) uses the built-in detection.
 - **findings** are the rows of the preview report: location, type and value (**[X]** plus its last 4 characters).

@@ -139,17 +139,24 @@ def mask_char(ch):
     return "⁣" if ch in (MARK_EDGE, MARK_0, MARK_1) else ch #never let the original look like a marker
 
 
-def bracket_pairs(s):
-    #(original, shown) pieces of a text, or of one line or formatting group of a paragraph: [X] for everything
-    #between the spaces around it (kept, so groups don't run together); a piece with no letters or digits stays
+def bracket_pairs(s, fill=None):
+    #(original, shown) pieces of a text, or of one line or formatting group of a paragraph: [X] (or dummy text) for
+    #everything between the spaces around it (kept, so groups don't run together); a piece with no letters or digits stays
     if not any(ch.isalnum() for ch in s):
         return [(ch, mask_char(ch)) for ch in s]
     lead, trail = len(s) - len(s.lstrip()), len(s.rstrip())
-    return [(p, p) for p in (s[:lead],) if p] + [(s[lead:trail], X_MASK)] + [(p, p) for p in (s[trail:],) if p]
+    return [(p, p) for p in (s[:lead],) if p] + [(s[lead:trail], fill or X_MASK)] + [(p, p) for p in (s[trail:],) if p]
 
 
-def bracket_text(s):
-    return "".join(shown for _, shown in bracket_pairs(s))
+def bracket_text(s, fill=None):
+    return "".join(shown for _, shown in bracket_pairs(s, fill))
+
+
+def clean_fill(s):
+    #dummy text as it may sit on a slide: one line, no marker characters, never empty
+    s = re.sub(r"[\x00-\x1f\x7f\u2028\u2029\ufeff]", " ", str(s or ""))
+    s = re.sub(r"\s+", " ", "".join(mask_char(ch) for ch in s)).strip()
+    return s or X_MASK
 
 
 def marker(n):
@@ -294,8 +301,10 @@ class SanitizeError(Exception):
 
 
 class Job:
-    def __init__(self, keywords, labels, preview, full=False, titles=False):
+    def __init__(self, keywords, labels, preview, full=False, titles=False, dummy=None):
         self.keywords, self.labels, self.preview, self.full = keywords, labels, preview, full
+        #--all with dummy content: {(chart label?, text, parts): text shown for each piece} instead of [X]
+        self.dummy = dummy
         self.titles = full and titles #--all --titles: slide titles become [X] like all other text
         self.rules = [] if keywords else COMPILED #a keyword list replaces the built-in rules: only its terms are redacted
         self.rows = []
@@ -340,16 +349,29 @@ class Job:
         self.place(tid, loc)
         return tid, X_MASK + marker(entry["mark"])
 
-    def mark(self, text, loc, label=False, parts=()):
+    def fills(self, text, parts, label=False):
+        #what each piece of a masked text shows: [X], or its dummy text when there is one
+        n = max(len(parts), 1)
+        got = (self.dummy or {}).get((label, text, tuple(parts) if len(parts) > 1 else ()))
+        if not got:
+            return [X_MASK] * n
+        return [clean_fill(got[i]) if i < len(got) else X_MASK for i in range(n)]
+
+    def mark(self, text, loc, label=False, parts=(), role=None):
         #--all: invisible marker for a masked text, same text in the same pieces same marker.
-        #parts: length of each piece shown as its own [X] (lines, formatting changes), none when the text is one piece
+        #parts: length of each piece shown as its own [X] (lines, formatting changes), none when the text is one piece.
+        #role: what the text is (title, table cell...), recorded for dummy content
         parts = tuple(parts) if len(parts) > 1 else ()
         tid = self.marks.get((label, text, parts))
         if tid is None:
             n = self.new_mark()
             tid = self.marks[label, text, parts] = f"Text{n}"
             self.entries[tid] = {"id": tid, "type": "CHART_LABEL" if label else "TEXT", "value": text,
-                                 "locations": [], "kind": "mask", "mark": n, "style": "bracket", "parts": list(parts)}
+                                 "locations": [], "kind": "mask", "mark": n, "style": "bracket", "parts": list(parts),
+                                 "role": role}
+            shown = self.fills(text, parts, label)
+            if any(f != X_MASK for f in shown):
+                self.entries[tid]["shown"] = shown
         self.place(tid, loc)
         return marker(self.entries[tid]["mark"])
 
@@ -359,7 +381,7 @@ class Job:
         if self.preview: #--preview --all: report what would be masked, change nothing
             self.log(loc, "CHART_LABEL" if label else "TEXT", s)
             return s
-        return bracket_text(s) + self.mark(s, loc, label)
+        return bracket_text(s, self.fills(s, (), label)[0]) + self.mark(s, loc, label)
 
     def string(self, s, loc, label=False):
         #text outside paragraphs: fully masked in --all mode ([X], chart labels too), pattern redaction otherwise
@@ -618,9 +640,25 @@ def paragraph_pieces(p):
     return pieces
 
 
+def paragraph_role(p):
+    #what a paragraph is, for dummy content: title, subtitle, table cell or body (+ its list level)
+    level = first_child(p, NS_A, "pPr")
+    level = int(level.getAttribute("lvl") or 0) if level is not None and level.getAttribute("lvl").isdigit() else 0
+    node = p.parentNode
+    while is_el(node):
+        if is_el(node, NS_A, "tc"):
+            return "table cell", level
+        if node.namespaceURI == NS_P and node.localName in SHAPES:
+            ph = node.getElementsByTagNameNS(NS_P, "ph")
+            typ = ph[0].getAttribute("type") if ph else ""
+            return {"title": "title", "ctrTitle": "title", "subTitle": "subtitle"}.get(typ, "body"), level
+        node = node.parentNode
+    return "body", level
+
+
 def mask_paragraph(p, job, loc):
     #--all: a paragraph becomes [X], one per line and per formatting change, each in the first run of its piece.
-    #an invisible marker right after the last [X] carries the restore id
+    #an invisible marker right after the last [X] carries the restore id. with dummy content, each piece shows its dummy text
     pieces = paragraph_pieces(p)
     text = "".join(get_text(t) for piece in pieces for t in piece)
     if not any(ch.isalnum() for ch in text):
@@ -632,16 +670,16 @@ def mask_paragraph(p, job, loc):
                 for t in piece:
                     add_highlight(t.parentNode)
         return True
-    parts = []
-    for piece in pieces:
-        s = "".join(get_text(t) for t in piece)
+    texts = ["".join(get_text(t) for t in piece) for piece in pieces]
+    parts = [len(s) for s in texts if s]
+    fills, k = job.fills(text, parts), 0
+    for piece, s in zip(pieces, texts):
         for t in piece[1:]:
             set_text(t, "")
-        set_text(piece[0], bracket_text(s))
-        if s:
-            parts.append(len(s))
+        set_text(piece[0], bracket_text(s, fills[k] if s else X_MASK))
+        k += bool(s)
     last = pieces[-1][0]
-    set_text(last, get_text(last) + job.mark(text, loc, parts=parts))
+    set_text(last, get_text(last) + job.mark(text, loc, parts=parts, role=paragraph_role(p)))
     return True
 
 
@@ -1024,9 +1062,9 @@ def mask_pairs(e):
     #a detected value is one [X], an --all text one [X] per piece (line, formatting change)
     if e["kind"] == "x":
         return [(e["value"], X_MASK)]
-    pairs, pos = [], 0
-    for n in e.get("parts") or [len(e["value"])]:
-        pairs += bracket_pairs(e["value"][pos:pos + n])
+    pairs, pos, shown = [], 0, e.get("shown") or []
+    for i, n in enumerate(e.get("parts") or [len(e["value"])]):
+        pairs += bracket_pairs(e["value"][pos:pos + n], shown[i] if i < len(shown) else X_MASK)
         pos += n
     return pairs
 
@@ -1317,6 +1355,8 @@ def entry_details(e, count):
         d["style"] = e["style"]
     if e.get("parts"):
         d["parts"] = e["parts"]
+    if e.get("shown"): #dummy text shown in place of [X], so restore recognizes it
+        d["shown"] = e["shown"]
     if e.get("numeric"):
         d["numeric"] = True
     if e.get("slots"):
@@ -1357,7 +1397,9 @@ def build_key(job, src_name, restore_hint):
              ["Source deck", src_name],
              ["Redacted on", datetime.now().strftime("%d/%m/%Y %H:%M")],
              ["Deck ID", job.deck_id],
-             ["Mode", "All text, slide titles included, replaced with [X] (--all --titles)" if job.titles
+             ["Mode", "All text, slide titles included, replaced with dummy content" if job.titles and job.dummy
+                      else "All text except slide titles replaced with dummy content" if job.dummy
+                      else "All text, slide titles included, replaced with [X] (--all --titles)" if job.titles
                       else "All text except slide titles replaced with [X] (--all)" if job.full
                       else "Only the terms in the keyword list replaced with [X], one per value (--keywords)"],
              ["Items", "Each [X] on a slide is numbered top to bottom (item 1 is highest). If a value's invisible marker "
@@ -1395,7 +1437,7 @@ def read_key(data):
             e = {**item, "kind": kind if kind in ("x", "mask", "placeholder", "link") else "id",
                  "numeric": kind == "number" or bool(target.get("numeric")), "slots": target.get("slots", []),
                  "count": target.get("count", 0), "style": target.get("style", ""), #no style: masked by an older version
-                 "parts": target.get("parts", [])}
+                 "parts": target.get("parts", []), "shown": target.get("shown", [])}
             if e["kind"] in ("x", "mask"): #--all keys from before the mark field: Text<n>
                 e["mark"] = int(target.get("mark") or e["id"].removeprefix("Text"))
             entries.append(e)
@@ -1438,13 +1480,15 @@ def message(level, code, text, items=()):
 #entry points: files in and out as bytes, results as data. redact_deck has every mode (the command line uses it),
 #the add-in uses preview_deck, mask_all, mask_keywords and restore_deck
 def redact_deck(data, name="deck.pptx", keywords=None, preview=False, full=False, restore_hint=RESTORE_HINT,
-                titles=False):
+                titles=False, dummy=None):
     """Redact a .pptx given as bytes. Modes: preview, full (--all) or a keyword list alone (--keywords).
 
     name: the deck's file name, recorded in the key. keywords: the keyword list as text (one term per line, as in
     keywords.txt), None for the built-in email/phone/ID/IBAN/card rules. preview: highlight what the other options
     would mask, nothing removed. full: mask all text except slide titles (--all). titles: with full, mask slide
     titles too (--all --titles). restore_hint: how to restore, shown in the key's About sheet.
+    dummy: with full, the text each masked piece shows instead of [X] ({(chart label?, text, parts): [text per piece]},
+    see sanitize_dummy.py); it restores like [X].
 
     Returns {"deck": redacted (or highlighted) deck, "key": restore key .xlsx (None with preview),
     "report": preview report .csv and "findings": the same rows as data (both None without preview),
@@ -1457,7 +1501,7 @@ def redact_deck(data, name="deck.pptx", keywords=None, preview=False, full=False
     if keywords is not None and not terms: #an empty list would redact nothing at all
         raise SanitizeError("empty_keywords",
                             "The keyword list has no terms. Add one term per line, the deck was not redacted.")
-    job = Job(terms, labels, preview, full, titles)
+    job = Job(terms, labels, preview, full, titles, dummy if full else None)
     result = process_package(data, job)
     found = sum(1 for r in job.rows if r[2])
     notes = len(job.rows) - found
@@ -1480,7 +1524,14 @@ def redact_deck(data, name="deck.pptx", keywords=None, preview=False, full=False
     kinds = Counter(e["kind"] for e in job.entries.values())
     summary.update(deck_id=job.deck_id, values=kinds["x"], texts=kinds["mask"],
                    chart_numbers=kinds["placeholder"], links=kinds["link"])
-    if job.titles:
+    if job.dummy:
+        swapped = sum(1 for e in job.entries.values() if e.get("shown"))
+        summary.update(dummy=swapped)
+        summary["text"] = (f"{swapped} of {kinds['mask']} texts replaced with dummy content"
+                           + (" (slide titles included)" if job.titles else "")
+                           + f", {kinds['placeholder']} chart numbers replaced, {kinds['link']} links masked, "
+                           f"{notes} review notes")
+    elif job.titles:
         summary["text"] = (f"{kinds['mask']} texts masked (slide titles included), "
                            f"{kinds['placeholder']} chart numbers replaced, {kinds['link']} links masked, "
                            f"{notes} review notes")
@@ -1522,14 +1573,15 @@ def preview_deck(data, keywords=None, full=False, titles=False):
     return {k: r[k] for k in ("deck", "findings", "notes", "summary")}
 
 
-def mask_all(data, name="deck.pptx", keywords=None, restore_hint=RESTORE_HINT, titles=False):
+def mask_all(data, name="deck.pptx", keywords=None, restore_hint=RESTORE_HINT, titles=False, dummy=None):
     """Add-in --all: all text except slide titles becomes [X], chart labels [X], chart numbers placeholders. In titles
     only detected values become [X] (only the keyword list's terms when one is given). titles: slide titles become
-    [X] too, like all other text (--all --titles), and keywords then only matter outside slide text.
+    [X] too, like all other text (--all --titles), and keywords then only matter outside slide text. dummy: text to show
+    instead of [X] (see redact_deck and sanitize_dummy.py).
 
     Returns {"deck": masked deck, "key": restore key .xlsx (it holds the originals: it stays on the client's machine),
     "notes": [{"location", "note"}] to check by hand, "summary": counts + "text", "messages": [message()]}."""
-    r = redact_deck(data, name, keywords, full=True, restore_hint=restore_hint, titles=titles)
+    r = redact_deck(data, name, keywords, full=True, restore_hint=restore_hint, titles=titles, dummy=dummy)
     return {k: r[k] for k in ("deck", "key", "notes", "summary", "messages")}
 
 

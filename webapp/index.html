@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sanitize</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  /* Prezlab corporate palette (Brand Guidelines 2026, p. 21) and Figtree, as in the desktop app */
+  @font-face { font-family: "Figtree"; font-weight: 400; font-display: swap; src: local("Figtree"), local("Figtree Regular"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 500; font-display: swap; src: local("Figtree Medium"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-500-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 600; font-display: swap; src: local("Figtree SemiBold"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 700; font-display: swap; src: local("Figtree Bold"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-700-normal.woff2") format("woff2"); }
+  :root {
+    --dark-teal: #002528;
+    --light-teal: #b6edf3;
+    --slate: #62848c;
+    --off-white: #f4f6f6;
+    --white: #ffffff;
+    --rule: #d0dbdd;          /* Slate tint: dividers and input borders */
+    --teal-tint: #e3f6f9;     /* Light Teal tint: selected and hover backgrounds */
+    --yellow: #fff200;        /* the yellow of the preview's highlights, not a brand color */
+    --danger: #b3261e;
+    --danger-soft: #fdecea;
+    --shadow: 0 14px 36px rgba(0, 37, 40, 0.08), 0 2px 6px rgba(0, 37, 40, 0.05);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--off-white); color: var(--dark-teal);
+    font: 500 14px/1.5 "Figtree", "Segoe UI", system-ui, sans-serif;
+  }
+  button, input, textarea { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+
+  /* header: the light logomark on Dark Teal */
+  header {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 14px 24px; background: var(--dark-teal); color: var(--off-white);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .brand img { display: block; width: 33px; height: 30px; }
+  .brand .name { font-size: 18px; font-weight: 700; letter-spacing: 0.01em; }
+  .caption { color: var(--light-teal); flex: 1 1 320px; font-weight: 400; }
+  .deck { display: flex; align-items: center; gap: 12px; color: var(--light-teal); }
+  .deck strong { color: var(--off-white); font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .ribbon {
+    display: flex; align-items: stretch; gap: 4px; padding: 8px 24px; flex-wrap: wrap;
+    background: var(--white); border-bottom: 1px solid var(--rule);
+  }
+  .tool {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 96px;
+    padding: 8px 10px 6px; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer;
+  }
+  .tool:hover:not(:disabled) { background: var(--teal-tint); }
+  .tool[aria-pressed="true"] { background: var(--teal-tint); border-color: var(--dark-teal); }
+  .tool:disabled { opacity: 0.4; cursor: default; }
+  .tool svg { width: 32px; height: 32px; }
+  .tool span { font-size: 13px; font-weight: 600; }
+  .ribbon .sep { width: 1px; background: var(--rule); margin: 6px 6px; }
+  .ribbon .offline { margin-left: auto; align-self: center; color: var(--slate); font-size: 12.5px; }
+
+  /* layout: the card alone, or the card beside the slides once a deck is open */
+  main { padding: 40px 24px; max-width: 580px; margin: 0 auto; }
+  body.has-deck main {
+    max-width: 1440px; padding: 28px 24px; display: grid; gap: 24px; align-items: start;
+    grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
+  }
+  body.has-deck .card { position: sticky; top: 20px; }
+  @media (max-width: 1000px) {
+    body.has-deck main { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
+    body.has-deck .card { position: relative; top: 0; }
+  }
+
+  /* dialog card */
+  .card {
+    position: relative; background: var(--white); border: 1px solid var(--rule); border-radius: 12px;
+    box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 360px;
+  }
+  .card .body { padding: 26px 26px 20px; flex: 1; }
+  .card h2 { margin: 0 0 6px; font-size: 21px; font-weight: 700; }
+  .card h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 600; }
+  .sub { margin: 0 0 16px; color: var(--slate); }
+  .hint { margin: 8px 0 0; color: var(--slate); font-size: 12.5px; font-weight: 400; }
+  .card footer {
+    display: flex; align-items: center; gap: 10px; padding: 14px 20px 14px 26px; border-top: 1px solid var(--rule);
+  }
+  .card footer .offline { color: var(--slate); font-size: 12.5px; margin-right: auto; }
+  textarea {
+    width: 100%; min-height: 150px; resize: vertical; padding: 10px 12px;
+    border: 1px solid var(--rule); border-radius: 8px; outline: none; background: var(--white);
+  }
+  ::selection { background: var(--light-teal); color: var(--dark-teal); }
+  textarea:focus, input:focus { border-color: var(--dark-teal); box-shadow: 0 0 0 3px var(--light-teal); outline: none; }
+  label.field { display: block; font-weight: 600; margin: 14px 0 8px; }
+  .row { display: flex; gap: 10px; }
+  .row input, input.text { flex: 1; min-width: 0; width: 100%; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--white); }
+
+  /* buttons: Dark Teal primary (Slate on hover), Off-White secondary (Light Teal on hover) */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 18px; min-height: 34px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--rule); background: var(--off-white); color: var(--dark-teal); font-weight: 600;
+  }
+  .btn:hover:not(:disabled) { background: var(--light-teal); border-color: var(--light-teal); }
+  .btn.primary { background: var(--dark-teal); border-color: var(--dark-teal); color: var(--off-white); }
+  .btn.primary:hover:not(:disabled) { background: var(--slate); border-color: var(--slate); }
+  .btn.on-dark { background: var(--light-teal); border-color: var(--light-teal); color: var(--dark-teal); }
+  .btn.on-dark:hover:not(:disabled) { background: var(--off-white); border-color: var(--off-white); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn:focus-visible, .tool:focus-visible, .choice:focus-visible, .link:focus-visible, summary:focus-visible { outline: 2px solid var(--dark-teal); outline-offset: 2px; }
+  header .btn:focus-visible { outline-color: var(--light-teal); }
+
+  .choices { display: grid; gap: 10px; }
+  .choice {
+    display: flex; gap: 12px; align-items: center; text-align: left; padding: 12px 14px;
+    border: 1px solid var(--rule); border-radius: 8px; background: var(--white); cursor: pointer;
+  }
+  .choice:hover:not(:disabled) { border-color: var(--dark-teal); background: var(--teal-tint); }
+  .choice:disabled { opacity: 0.5; cursor: default; }
+  .choice svg { width: 28px; height: 28px; flex: none; }
+  .choice b { display: block; font-weight: 700; }
+  .choice small { color: var(--slate); font-size: 12.5px; }
+  .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--light-teal); color: var(--dark-teal); font-size: 11px; font-weight: 700; vertical-align: 1px; }
+
+  /* confirmation over the card */
+  .confirm {
+    position: absolute; left: 26px; right: 26px; top: 64px; background: var(--white); border: 1px solid var(--rule);
+    border-radius: 10px; box-shadow: var(--shadow); z-index: 2;
+  }
+  .confirm .body { padding: 20px 22px 16px; }
+  .confirm h2 { font-size: 18px; }
+  .confirm footer { padding: 12px 14px 12px 22px; }
+
+  .busy { display: grid; place-items: center; align-content: center; gap: 14px; min-height: 230px; font-weight: 600; text-align: center; }
+  .busy small { display: block; font-weight: 400; color: var(--slate); }
+  .spinner { width: 34px; height: 34px; position: relative; }
+  .spinner i {
+    position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--dark-teal);
+    left: 13.5px; top: 0; transform-origin: 3.5px 17px; animation: fade 1s linear infinite;
+  }
+  @keyframes fade { from { opacity: 1; } to { opacity: 0.15; } }
+  @media (prefers-reduced-motion: reduce) { .spinner i { animation: none; } }
+
+  .done-title { display: flex; align-items: center; gap: 10px; }
+  .done-title svg { width: 30px; height: 30px; flex: none; }
+  .check-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+  .check-list button {
+    display: block; width: 100%; padding: 9px 14px; border: 1px solid transparent; border-radius: 6px; background: var(--teal-tint);
+    font-weight: 600; text-align: start; unicode-bidi: plaintext; cursor: zoom-in;
+  }
+  .check-list button:hover { border-color: var(--dark-teal); }
+  .check-list button:focus-visible { outline: 2px solid var(--dark-teal); outline-offset: 2px; }
+  .link {
+    padding: 0; border: 0; background: none; cursor: pointer; color: var(--dark-teal); font-weight: 600;
+    text-decoration: underline; text-decoration-color: var(--light-teal); text-decoration-thickness: 2px; text-underline-offset: 3px;
+  }
+  .note, .error {
+    margin-top: 14px; padding: 10px 12px; border-radius: 8px; font-size: 13px; white-space: pre-wrap;
+  }
+  .note { background: #fff8e1; color: #5d4500; }
+  .note.info { background: var(--off-white); color: var(--slate); }
+  .error { background: var(--danger-soft); color: var(--danger); }
+
+  .sees { margin: 4px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--teal-tint); font-size: 13px; color: var(--dark-teal); font-weight: 400; }
+  .sees ul { margin: 6px 0 0; padding-left: 18px; }
+  .sees b { font-weight: 700; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--dark-teal); font-weight: 600; text-decoration: underline; text-decoration-color: var(--light-teal); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+  pre.sent {
+    margin: 8px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border: 1px solid var(--rule);
+    border-radius: 8px; background: var(--off-white); font: 11.5px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap;
+  }
+
+  .file {
+    display: flex; align-items: center; gap: 14px; padding: 12px 14px;
+    border: 1px solid var(--rule); border-radius: 10px; background: var(--white); box-shadow: 0 4px 14px rgba(0, 37, 40, 0.05);
+  }
+  .file svg { width: 34px; height: 40px; flex: none; }
+  .file .meta { flex: 1; min-width: 0; }
+  .file .meta b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file .meta small { color: var(--slate); }
+  .file-caption { margin: 6px 0 0; text-align: center; color: var(--slate); font-size: 12.5px; }
+
+  /* slides, drawn in the browser */
+  .slides {
+    background: var(--white); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow);
+    padding: 18px 22px 20px; min-height: 360px;
+  }
+  .slides-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .slides-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
+  .count { color: var(--slate); font-size: 13px; font-weight: 500; }
+  .slides-head .label { margin-left: auto; padding: 2px 10px; border-radius: 999px; background: var(--teal-tint); font-size: 12.5px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px 16px; }
+  .tile {
+    display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: zoom-in;
+    content-visibility: auto; contain-intrinsic-size: auto 170px;
+  }
+  .pic { position: relative; overflow: hidden; background: var(--white); border: 1px solid var(--rule); border-radius: 6px; }
+  .pic svg { display: block; width: 100%; height: 100%; }
+  .tile:hover .pic { border-color: var(--slate); box-shadow: 0 6px 18px rgba(0, 37, 40, 0.1); }
+  .tile:focus-visible { outline: none; }
+  .tile:focus-visible .pic { outline: 2px solid var(--dark-teal); outline-offset: 2px; }
+  .tile.marked .pic { border-color: var(--dark-teal); }
+  .cap { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--slate); font-size: 12.5px; font-weight: 600; }
+  .chip { padding: 0 7px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 18px; color: var(--dark-teal); }
+  .chip.hl { background: var(--yellow); }
+  .chip.check { background: var(--light-teal); }
+  .chip.muted { background: var(--off-white); color: var(--slate); }
+  .skeleton { cursor: default; }
+  .skeleton .pic { border-color: var(--off-white); background: linear-gradient(90deg, var(--off-white) 30%, var(--teal-tint) 50%, var(--off-white) 70%) 0 0 / 300% 100%; animation: shimmer 1.4s linear infinite; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @media (prefers-reduced-motion: reduce) { .skeleton .pic { animation: none; } }
+  .hint.drawn { margin-top: 18px; }
+
+  dialog.viewer {
+    width: min(1200px, 94vw); padding: 0; border: 0; border-radius: 12px; background: var(--white);
+    color: var(--dark-teal); box-shadow: 0 30px 80px rgba(0, 37, 40, 0.35);
+  }
+  dialog.viewer::backdrop { background: rgba(0, 37, 40, 0.62); }
+  .viewer-bar { display: flex; align-items: center; gap: 8px; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--rule); }
+  .viewer-bar h2 { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-size: 16px; font-weight: 700; }
+  .viewer-bar .btn { padding: 4px 12px; min-height: 30px; }
+  .viewer .stage { padding: 18px; background: var(--off-white); border-radius: 0 0 12px 12px; }
+  .viewer .pic { margin: 0 auto; }
+
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="pl-mark.png" alt="Prezlab" width="33" height="30"><span class="name">Sanitize</span></div>
+  <span class="caption" id="caption"></span>
+  <div class="deck">
+    <span id="deckLabel">No deck open</span>
+    <button class="btn on-dark" id="openBtn" type="button">Open deck</button>
+    <input type="file" id="deckInput" accept=".pptx" hidden>
+  </div>
+</header>
+
+<div class="ribbon" role="toolbar" aria-label="Sanitize">
+  <button class="tool" data-mode="keywords" type="button" disabled>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 9h8M4 23h8" stroke="#62848c" stroke-width="2" stroke-linecap="round"/><rect x="15" y="6" width="13" height="5" rx="1" fill="#002528"/><rect x="4" y="14" width="24" height="4" rx="1" fill="#b6edf3"/><path d="M15 23h13" stroke="#62848c" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Mask Keywords</span>
+  </button>
+  <button class="tool" data-mode="all" type="button" disabled>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 7h24" stroke="#62848c" stroke-width="2" stroke-linecap="round"/><rect x="4" y="12" width="24" height="5" rx="1" fill="#002528"/><rect x="4" y="21" width="24" height="5" rx="1" fill="#b6edf3"/></svg>
+    <span>Mask All</span>
+  </button>
+  <button class="tool" data-mode="full" type="button" disabled>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="5" rx="1" fill="#002528"/><rect x="4" y="13" width="24" height="5" rx="1" fill="#002528"/><rect x="4" y="22" width="24" height="5" rx="1" fill="#b6edf3"/></svg>
+    <span>Full Masking</span>
+  </button>
+  <button class="tool" data-mode="dummy" type="button" disabled>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 7h14M4 15h20M4 23h12" stroke="#62848c" stroke-width="2" stroke-linecap="round"/><path d="M25 3l1.6 3.4L30 8l-3.4 1.6L25 13l-1.6-3.4L20 8l3.4-1.6z" fill="#002528"/><path d="M23 19l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" fill="#002528"/></svg>
+    <span>Dummy Content</span>
+  </button>
+  <span class="sep"></span>
+  <button class="tool" data-mode="restore" type="button" disabled>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="8" cy="22" r="4" fill="none" stroke="#62848c" stroke-width="2"/><path d="M12 22h16M24 22v4M20 22v3" stroke="#62848c" stroke-width="2" stroke-linecap="round"/><path d="M9 11a7 7 0 1 1 3 6" fill="none" stroke="#002528" stroke-width="2" stroke-linecap="round"/><path d="M6 8l3 3 3-3" fill="none" stroke="#002528" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Restore</span>
+  </button>
+  <span class="offline" id="where">Runs in your browser · nothing uploaded</span>
+</div>
+
+<main>
+  <section class="card" id="card" aria-live="polite"></section>
+  <section class="slides" id="slides" aria-label="Slides" hidden></section>
+</main>
+
+<dialog class="viewer" id="viewer" aria-labelledby="viewerTitle">
+  <div class="viewer-bar">
+    <h2 id="viewerTitle"></h2>
+    <button class="btn" type="button" data-act="viewer-prev" aria-label="Previous slide">&larr;</button>
+    <button class="btn" type="button" data-act="viewer-next" aria-label="Next slide">&rarr;</button>
+    <button class="btn" type="button" data-act="viewer-close">Close</button>
+  </div>
+  <div class="stage"><div class="pic" id="viewerPic"></div></div>
+</dialog>
+
+<input type="file" id="keyInput" accept=".xlsx" hidden>
+<script src="app.js"></script>
+</body>
+</html>
