@@ -17,3 +17,6 @@ web/
 __pycache__/
 # visual studio
 .vs/
+
+# the admin page's saved settings (sanitize_admin.py): encrypted, but they belong on the server only
+data/

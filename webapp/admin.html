@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Sanitize admin</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  /* the main page's Prezlab palette and Figtree */
+  @font-face { font-family: "Figtree"; font-weight: 400; font-display: swap; src: local("Figtree"), local("Figtree Regular"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-400-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 500; font-display: swap; src: local("Figtree Medium"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-500-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 600; font-display: swap; src: local("Figtree SemiBold"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-600-normal.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree"; font-weight: 700; font-display: swap; src: local("Figtree Bold"), url("https://cdn.jsdelivr.net/npm/@fontsource/figtree@5.3.1/files/figtree-latin-700-normal.woff2") format("woff2"); }
+  :root {
+    --dark-teal: #002528; --light-teal: #b6edf3; --slate: #62848c; --off-white: #f4f6f6; --white: #ffffff;
+    --rule: #d0dbdd; --teal-tint: #e3f6f9; --danger: #b3261e; --danger-soft: #fdecea; --ok: #1d6b3a; --ok-soft: #e6f4ea;
+    --shadow: 0 14px 36px rgba(0, 37, 40, 0.08), 0 2px 6px rgba(0, 37, 40, 0.05);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--off-white); color: var(--dark-teal); font: 500 14px/1.5 "Figtree", "Segoe UI", system-ui, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  .top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 14px 24px; background: var(--dark-teal); color: var(--off-white); }
+  .brand { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; }
+  .brand img { display: block; width: 33px; height: 30px; }
+  .brand .name { font-size: 18px; font-weight: 700; }
+  .top .caption { color: var(--light-teal); flex: 1; font-weight: 400; }
+  .who { display: flex; align-items: center; gap: 12px; color: var(--light-teal); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 24px 60px; }
+  .card { background: var(--white); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); padding: 24px 26px; margin-bottom: 20px; }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+  h2 { margin: 0 0 4px; font-size: 17px; font-weight: 700; }
+  .sub { margin: 0 0 14px; color: var(--slate); }
+  .row { padding: 16px 0; border-top: 1px solid var(--rule); }
+  .row:first-of-type { border-top: 0; }
+  .row .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .row label { font-weight: 700; }
+  .chip { padding: 0 8px; border-radius: 4px; font-size: 11px; font-weight: 700; line-height: 19px; background: var(--off-white); color: var(--slate); }
+  .chip.saved { background: var(--light-teal); color: var(--dark-teal); }
+  .chip.unset { background: var(--danger-soft); color: var(--danger); }
+  .help { margin: 4px 0 0; color: var(--slate); font-size: 13px; font-weight: 400; }
+  .now { margin: 6px 0 0; font-size: 13px; }
+  .now b { font-weight: 600; }
+  .edit { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .edit input, .edit select { flex: 1 1 260px; min-width: 0; padding: 7px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--white); }
+  .edit input:focus, .edit select:focus { border-color: var(--dark-teal); box-shadow: 0 0 0 3px var(--light-teal); outline: none; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; padding: 7px 16px; min-height: 34px; border-radius: 6px; cursor: pointer; border: 1px solid var(--rule); background: var(--off-white); color: var(--dark-teal); font-weight: 600; text-decoration: none; }
+  .btn:hover:not(:disabled) { background: var(--light-teal); border-color: var(--light-teal); }
+  .btn.primary { background: var(--dark-teal); border-color: var(--dark-teal); color: var(--off-white); }
+  .btn.primary:hover:not(:disabled) { background: var(--slate); border-color: var(--slate); }
+  .btn.on-dark { background: var(--light-teal); border-color: var(--light-teal); color: var(--dark-teal); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn:focus-visible { outline: 2px solid var(--dark-teal); outline-offset: 2px; }
+  .msg { margin-top: 8px; padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+  .msg.error { background: var(--danger-soft); color: var(--danger); }
+  .msg.ok { background: var(--ok-soft); color: var(--ok); }
+  .note { padding: 10px 12px; border-radius: 8px; background: #fff8e1; color: #5d4500; font-size: 13px; margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--slate); font-weight: 600; border-top: 0; }
+  code { font: 12.5px Consolas, "Cascadia Mono", monospace; background: var(--off-white); padding: 1px 5px; border-radius: 4px; }
+  .server-only li { margin: 6px 0; color: var(--slate); }
+  .server-only code { color: var(--dark-teal); }
+</style>
+</head>
+<body>
+<div class="top">
+  <a class="brand" href="/"><img src="/pl-mark.png" alt="Prezlab" width="33" height="30"><span class="name">Sanitize</span></a>
+  <span class="caption">Admin: the server's settings</span>
+  <div class="who" id="who" hidden><span id="email"></span><button class="btn on-dark" type="button" id="signout">Sign out</button></div>
+</div>
+<main id="main" aria-live="polite"><div class="card"><p class="sub">Loading…</p></div></main>
+<script src="/admin.js"></script>
+</body>
+</html>

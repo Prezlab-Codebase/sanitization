@@ -40,10 +40,10 @@ In the key workbook, **Restore key** sheet set **Restore(Y/N)** field to N for a
 
 ## Web version
 
-**python sanitize_web.py** serves Sanitize as a web page that can be hosted for anyone: open a deck, then choose **Mask Keywords**, **Mask All**, **Full Masking**, **Dummy Content** or **Restore**. It has no database and stores nothing.
+**python sanitize_web.py** serves Sanitize as a web page that can be hosted for anyone: open a deck, then choose **Mask Keywords**, **Mask All**, **Full Masking**, **Dummy Content** or **Restore**. It has no database and stores nothing about decks or the people who use it.
 
 - **The deck and the key never reach the server.** The page runs **sanitize_pptx.py** itself, in the browser (Pyodide, Python in WebAssembly, loaded from cdn.jsdelivr.net). The server only hands out the page and the Python files. The page's security policy lets it talk to that server and the CDN, nowhere else.
-- Nothing is written to disk, kept in memory between requests or logged, on the server or in the browser. The masked deck and key exist only in the open tab until saved; leaving the page before saving them asks first.
+- No deck, key, text or visitor is written to disk, kept between requests or logged, on the server or in the browser. The one file the server writes is its own settings, saved from the admin page (below). The masked deck and key exist only in the open tab until saved; leaving the page before saving them asks first.
 - **Slide previews are drawn in the browser** by **webapp/slide_svg.py**, from the deck itself: no PowerPoint, no upload. The slides show as the deck opened, the highlighted preview before masking, the masked or dummy deck as Prezlab will see it, and the restored deck with the slides to check for layout marked. Click a slide to see it large.
   - They are close, not exact: text, bullets, tables, pictures, shapes, theme colors and backgrounds are drawn; gradients are drawn as one color, effects (shadows, glow, 3D) are left out, and fonts the browser doesn't have are replaced; where a replacement runs wider, that box's text is shrunk so no word splits across lines. Column, bar, line, area, pie and doughnut charts are drawn from the values saved in the deck; other charts, SmartArt and embedded objects show as labeled boxes.
   - The first 200 slides are drawn. **Save a highlighted copy** still saves the preview to check in PowerPoint.
@@ -54,6 +54,10 @@ In the key workbook, **Restore key** sheet set **Restore(Y/N)** field to N for a
 | **HOST**, **PORT** | Where it listens. Default **127.0.0.1:8000** (this computer only); use **HOST=0.0.0.0** behind HTTPS when hosting. |
 | **ANTHROPIC_API_KEY** | Turns on **Dummy Content**. Without it the page works with **[X]** only. Needs **pip install -r requirements-web.txt**. |
 | **SANITIZE_ACCESS_CODE** | Optional. **Dummy Content** asks for this code, so the link alone can't spend API credits. |
+| **SANITIZE_MODEL** | The model that writes dummy text: **claude-opus-5-5** (default), **claude-sonnet-5-5** or **claude-haiku-5-5**. |
+| **SANITIZE_AI_PER_HOUR**, **SANITIZE_AI_PER_DAY** | Caps on AI requests: per visitor (network address) per hour, default 120, and for everyone per day (UTC), default 2,000. Counted in memory, so a restart starts them again. |
+
+All of these except **HOST** and **PORT** can also be changed on the admin page.
 
 ### Dummy Content (AI)
 
@@ -65,6 +69,26 @@ All text, slide titles included, becomes realistic fictional text of about the s
 - Text with no reply shows **[X]**, and the page says how many. Dummy text that runs much longer than the original is cut at a word.
 - Edits to dummy text work like edits to **[X]**: retype it and that text comes back whole, in one formatting, and the slide is listed to check.
 - The PowerPoint add-in's C# port doesn't know dummy content yet: restore a dummy deck with this tool or the web version.
+
+### Admin page
+
+**/admin** lets one person, **leen.farah@prezlab.com**, change the server's settings without access to the server: the Anthropic key, access code, model, limits and the Microsoft sign-in values. Same model as the Training Hub's admin page.
+
+- **Who:** the admin is set in **ADMINS** in **sanitize_admin.py**, on purpose: adding one takes a reviewed code change. They sign in with Microsoft; only accounts in **ENTRA_TENANT_ID** get past it, and any other account is turned away.
+- **Where values go:** **SANITIZE_DATA_DIR/settings.json**, sealed with AES-256-GCM under a key derived from **SANITIZE_SECRET**. It also keeps the history (which setting, saved or reset, by whom, when; never the value). Saved values apply at once and override the server's; **Use the server's value** removes one.
+- **Guards:** an Anthropic key is checked with Anthropic (a model lookup, which spends nothing), and Microsoft sign-in values with Microsoft, before they're saved, so a typo can't switch the AI off or lock the admin out. Changes need the admin's sign-in cookie (8 hours, HttpOnly), the page's own token and this site's origin, so another site can't make the admin's browser change anything.
+
+Set once on the server by whoever runs it:
+
+| Setting | What it does |
+|---|---|
+| **SANITIZE_SECRET** | A base64 32-byte key (**python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"**) or a passphrase of 32+ characters. Seals the saved values and signs the admin's sign-in. Changing it signs the admin out and makes saved values unreadable until they're saved again. |
+| **SANITIZE_SITE_URL** | The site's address, such as **https://sanitize.prezlab.com**, for the sign-in redirect. |
+| **SANITIZE_DATA_DIR** | The folder for **settings.json**. Put it on a volume that survives redeploys, or saved settings are lost with each new version. Default: **data/** next to the script (ignored by git). |
+| **SANITIZE_TRUST_PROXY** | **1** behind Caddy, so the limits count each visitor (the last **X-Forwarded-For** address) instead of the proxy. |
+| **ENTRA_TENANT_ID**, **ENTRA_CLIENT_ID**, **ENTRA_CLIENT_SECRET** | An app registration in Prezlab's Entra tenant: a Web platform with the redirect URI **SANITIZE_SITE_URL/admin/callback**. Setting **Assignment required** and assigning only the admin keeps everyone else out at Microsoft too. The secret expires (24 months at most): paste the new one on the admin page before it does. |
+
+The admin page stays off until all of these are set, and says which are missing. The rest of the site works without them.
 
 ## Using it from other code
 

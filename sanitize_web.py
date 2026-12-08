@@ -2,17 +2,23 @@
 #decks and restore keys never reach this server: sanitize_pptx.py runs inside the page (Pyodide, Python in WebAssembly).
 #the server only hands out the page and the Python files, and relays the optional AI dummy-content request to Claude.
 #that request carries the shape of each text (role, length, kind, case, script), never its words; the server checks
-#every field against a fixed list before sending it on. nothing is written to disk, kept in memory or logged.
+#every field against a fixed list before sending it on. no deck, key, text or visitor is written to disk, kept or logged.
+#the one file the server writes is its own settings, saved from the admin page (/admin, sanitize_admin.py).
 #
-#  pip install -r requirements-web.txt        (only for the AI option; the rest is stdlib)
+#  pip install -r requirements-web.txt        (for the AI option and the admin page; the rest is stdlib)
 #  ANTHROPIC_API_KEY=...                       turns the AI option on; without it the page works with [X] only
 #  SANITIZE_ACCESS_CODE=...                    optional: the AI option asks for this code, so the link alone can't spend credits
 #  HOST=0.0.0.0 PORT=8000                      where to listen (default 127.0.0.1:8000, this computer only)
+#  admin page: SANITIZE_SECRET, SANITIZE_SITE_URL, SANITIZE_DATA_DIR, ENTRA_* (README, "Admin page")
 
 import hmac
 import json
 import os
 import re
+import threading
+import time
+from collections import deque
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,6 +26,8 @@ try:
     import anthropic #only needed for the AI option
 except ImportError:
     anthropic = None
+
+import sanitize_admin as admin
 
 HERE = Path(__file__).resolve().parent
 FILES = { #served path -> (file, content type); nothing else is served
@@ -33,6 +41,9 @@ FILES = { #served path -> (file, content type); nothing else is served
     "/py/slide_svg.py": ("webapp/slide_svg.py", "text/x-python; charset=utf-8"),
     "/favicon.svg": ("sanitize.svg", "image/svg+xml"),
     "/pl-mark.png": ("webapp/pl-mark.png", "image/png"), #the Prezlab logomark (light variation), cropped from sanitize.svg
+    "/admin": ("webapp/admin.html", "text/html; charset=utf-8"), #the page is public; its data needs the admin's sign-in
+    "/admin/": ("webapp/admin.html", "text/html; charset=utf-8"),
+    "/admin.js": ("webapp/admin.js", "text/javascript; charset=utf-8"),
 }
 PYODIDE = "https://cdn.jsdelivr.net"
 #the page may load Pyodide and the Figtree font from their CDN and talk to this server, nothing else: the deck has nowhere else to go
@@ -42,8 +53,14 @@ CSP = ("default-src 'self'; "
        f"font-src 'self' {PYODIDE}; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 
-MODEL = "claude-opus-5-5"
-ACCESS_CODE = os.environ.get("SANITIZE_ACCESS_CODE", "")
+#read from the environment on every request, so a change saved on the admin page applies at once
+def setting(name):
+    return os.environ.get(name) or admin.DEFAULTS.get(name, "")
+
+
+def access_code():
+    return os.environ.get("SANITIZE_ACCESS_CODE", "")
+
 MAX_BODY = 2_000_000 #bytes per AI request
 MAX_ITEMS = 300 #texts per AI request; the page splits larger decks
 
@@ -167,8 +184,8 @@ def ask_claude(request, theme, brief, count):
     if brief:
         parts.append(f"Brief used for the rest of this deck (follow it, return it unchanged):\n<brief>{brief}</brief>")
     parts.append(f"Write dummy content for these {count} texts:\n" + json.dumps(request, ensure_ascii=False))
-    with CLIENT.beta.messages.stream(
-        model=MODEL,
+    with client().beta.messages.stream(
+        model=setting("SANITIZE_MODEL"),
         max_tokens=64000,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default", #a declined request is re-run on a fallback model instead of failing
@@ -186,25 +203,64 @@ def ask_claude(request, theme, brief, count):
     return {"brief": str(data.get("brief", ""))[:800], "items": items}
 
 
-def make_client():
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        return None
-    if anthropic is None:
-        print("The AI option is off: run pip install -r requirements-web.txt")
-        return None
-    return anthropic.Anthropic()
+CLIENTS = {} #API key -> client, so a key changed on the admin page is used from the next request
 
 
-CLIENT = make_client()
+def client():
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key or anthropic is None:
+        return None
+    if key not in CLIENTS:
+        CLIENTS.clear()
+        CLIENTS[key] = anthropic.Anthropic(api_key=key)
+    return CLIENTS[key]
+
+
+class Limits:
+    #AI requests per visitor per hour and per day for everyone, in memory: a restart starts the counts again
+    def __init__(self):
+        self.lock, self.visitors, self.day, self.today = threading.Lock(), {}, 0, ""
+
+    def take(self, visitor):
+        now, today = time.time(), time.strftime("%Y-%m-%d", time.gmtime())
+        per_hour, per_day = int(setting("SANITIZE_AI_PER_HOUR")), int(setting("SANITIZE_AI_PER_DAY"))
+        with self.lock:
+            if today != self.today:
+                self.today, self.day = today, 0
+            if self.day >= per_day:
+                return "The AI option has reached today's limit. Try again tomorrow, or use Full Masking."
+            seen = self.visitors.setdefault(visitor, deque())
+            while seen and seen[0] < now - 3600:
+                seen.popleft()
+            if len(seen) >= per_hour:
+                return "Too many AI requests from this network in the last hour. Wait a while and try again."
+            seen.append(now)
+            self.day += 1
+            if len(self.visitors) > 10000: #forget visitors with nothing in the last hour
+                self.visitors = {k: v for k, v in self.visitors.items() if v and v[-1] > now - 3600}
+            return ""
+
+
+LIMITS = Limits()
+PROBLEMS = { #sign-in problems, shown on the admin page
+    "cancelled": "Sign-in was cancelled.", "expired": "The sign-in took too long or was opened twice. Sign in again.",
+    "not_admin": "This page is for Sanitize's admin only.",
+    "secret": "Microsoft refused the server's sign-in secret: it may have expired. Whoever runs the server can set a new "
+              "ENTRA_CLIENT_SECRET.",
+    "exchange": "Microsoft didn't complete the sign-in. Try again.", "unreachable": "The server couldn't reach Microsoft.",
+    "token": "Microsoft's answer couldn't be checked. Try again.",
+}
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "Sanitize"
     sys_version = ""
 
-    def send(self, code, body, ctype="application/json; charset=utf-8"):
+    def send(self, code, body, ctype="application/json; charset=utf-8", headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
         self.send_response(code)
+        for k, v in headers:
+            self.send_header(k, v)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -214,22 +270,90 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def cookie(self, name):
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except Exception:
+            return ""
+        return jar[name].value if name in jar else ""
+
+    def visitor(self):
+        #behind Caddy (SANITIZE_TRUST_PROXY=1) the visitor is the address Caddy adds last to X-Forwarded-For
+        forwarded = self.headers.get("X-Forwarded-For", "")
+        if os.environ.get("SANITIZE_TRUST_PROXY") == "1" and forwarded:
+            return forwarded.split(",")[-1].strip()
+        return self.client_address[0]
+
+    def redirect(self, where, cookies=()):
+        self.send(303, b"", "text/plain", [("Location", where)] + [("Set-Cookie", c) for c in cookies])
+
+    def admin_get(self, path, query):
+        on, missing = admin.enabled_parts()
+        if not on:
+            return self.send(503, {"enabled": False, "missing": missing}) if path == "/admin/api/state" \
+                else self.redirect("/admin")
+        if path == "/admin/login":
+            flow, where = admin.start_flow()
+            return self.redirect(where, [admin.cookie_header(admin.FLOW_COOKIE, flow, "/admin/callback", admin.FLOW_SECONDS)])
+        if path == "/admin/callback":
+            session, problem = admin.finish_flow(query, self.cookie(admin.FLOW_COOKIE))
+            cookies = [admin.cookie_header(admin.FLOW_COOKIE, "", "/admin/callback", 0)]
+            if session:
+                cookies.append(admin.cookie_header(admin.SESSION_COOKIE, session, "/admin", admin.SESSION_SECONDS))
+            return self.redirect("/admin" + (f"?problem={problem}" if problem else ""), cookies)
+        session = admin.session_of(self.cookie(admin.SESSION_COOKIE))
+        if not session:
+            return self.send(401, {"enabled": True, "signed_in": False})
+        return self.send(200, admin.state(session["e"], session["c"]))
+
+    def admin_post(self, path):
+        session = admin.session_of(self.cookie(admin.SESSION_COOKIE))
+        origin = self.headers.get("Origin", "")
+        #the session cookie, the page's own token and (when the browser sends one) this site's origin: no other
+        #site can make the admin's browser change a setting
+        if (not session or not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), session["c"])
+                or (origin and origin != admin.site_url())):
+            return self.send(403, {"error": "signed_out", "message": "Sign in again."})
+        if path == "/admin/api/signout":
+            return self.send(200, {"ok": True}, headers=[("Set-Cookie", admin.cookie_header(admin.SESSION_COOKIE, "", "/admin", 0))])
+        size = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(size)) if 0 < size <= 20000 else {}
+            if path == "/admin/api/save":
+                admin.save(body.get("name"), body.get("value"), session["e"])
+            else:
+                admin.reset(body.get("name"), session["e"])
+        except admin.Refused as e:
+            return self.send(400, {"error": "refused", "message": str(e)})
+        except (ValueError, AttributeError):
+            return self.send(400, {"error": "refused", "message": "That request couldn't be read."})
+        return self.send(200, admin.state(session["e"], session["c"]))
+
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        path, _, query = self.path.partition("?")
         if path == "/api/status":
-            return self.send(200, {"ai": CLIENT is not None, "code": bool(ACCESS_CODE)})
+            return self.send(200, {"ai": client() is not None, "code": bool(access_code())})
+        if path.startswith("/admin/") and path != "/admin/":
+            return self.admin_get(path, query)
         if path in FILES:
             name, ctype = FILES[path]
             return self.send(200, (HERE / name).read_bytes(), ctype)
         self.send(404, {"error": "not_found", "message": "Not found"})
 
     def do_POST(self):
+        if self.path in ("/admin/api/save", "/admin/api/reset", "/admin/api/signout"):
+            return self.admin_post(self.path)
         if self.path != "/api/dummy":
             return self.send(404, {"error": "not_found", "message": "Not found"})
-        if CLIENT is None:
+        if client() is None:
             return self.send(503, {"error": "ai_off", "message": "The AI option is not set up on this server."})
-        if ACCESS_CODE and not hmac.compare_digest(self.headers.get("X-Access-Code", "").encode(), ACCESS_CODE.encode()):
+        code = access_code()
+        if code and not hmac.compare_digest(self.headers.get("X-Access-Code", "").encode(), code.encode()):
             return self.send(403, {"error": "access_code", "message": "Wrong access code."})
+        over = LIMITS.take(self.visitor())
+        if over:
+            return self.send(429, {"error": "limit", "message": over})
         size = int(self.headers.get("Content-Length") or 0)
         if not 0 < size <= MAX_BODY:
             return self.send(413, {"error": "too_large", "message": "Request too large."})
@@ -255,10 +379,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    admin.STORE.load() #saved admin settings over the server's environment, before the first request
     host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8000"))
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"Sanitize web is running at http://{host}:{port}/ "
-          f"(AI dummy content {'on' if CLIENT else 'off'}). Press Ctrl+C to stop.")
+    on, missing = admin.enabled_parts()
+    print(f"Sanitize web is running at http://{host}:{port}/ (AI dummy content {'on' if client() else 'off'}; admin page "
+          f"{'on' if on else 'off, needs ' + ', '.join(missing)}). Press Ctrl+C to stop.")
+    if admin.STORE.problem:
+        print(admin.STORE.problem)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
