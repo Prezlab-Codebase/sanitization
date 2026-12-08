@@ -2,7 +2,6 @@
 #serves only this computer (127.0.0.1): decks and keys go from the browser to this script and back, nowhere else.
 #slide previews are exported with PowerPoint when it is installed (Windows), otherwise the page works without them.
 #the script keeps no deck: the page sends the open deck with every request.
-#the desktop shortcut opens sanitize_desktop.py instead; this page is the larger view, with slide previews.
 
 import base64
 import io

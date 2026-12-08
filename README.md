@@ -30,42 +30,9 @@ Works on **.pptx** only: save **.ppt** files as **.pptx** first
 
 In the key workbook, **Restore key** sheet set **Restore(Y/N)** field to N for anything that should stay masked. The **Review notes** sheet lists what needs a manual check.
 
-## Desktop app
-
-Open **Sanitize** from the desktop or the Start menu (see **Installing** below). A small window offers four choices:
-
-- **Mask keywords**: type the terms, one per line, then choose the deck.
-- **Mask all**: choose the deck (**--all**).
-- **Full masking**: choose the deck. Like **Mask all**, and slide titles become **[X]** too (**--all --titles**).
-- **Restore**: choose the deck that came back, then its restore key.
-
-Before masking, it says how many matches it found and on which slides; **Preview in PowerPoint** opens a highlighted copy to check first. Masking saves two files to Downloads: **deck_redacted.pptx** to send and **deck_restore_key.xlsx** to keep. Restore saves **deck_redacted_restored.pptx** and lists the slides to check for layout. Nothing is overwritten: when a name is taken, the deck and its key both get **(2)**.
-
-- Everything runs on the computer. Nothing is sent anywhere or logged, and typed terms are forgotten when the window closes. Highlighted previews are temporary copies, deleted when Sanitize starts or closes.
-- A key made for a different deck is refused, with no way to force it.
-
-### Installing
-
-Run **Sanitize Setup.exe**. It needs no admin rights and nothing installed first: Python comes inside it. It installs for the current user into **%LOCALAPPDATA%\Programs\Sanitize** and adds **Sanitize** to the Start menu and, unless unticked, the desktop. Remove it from **Settings > Apps**. To update, run a newer installer: it replaces the installed copy.
-
-- The installer is not code-signed, so Windows first shows **Windows protected your PC**: choose **More info**, then **Run anyway**. On computers with Smart App Control turned on, Windows blocks it outright until it is signed.
-- IT can install it silently: **"Sanitize Setup.exe" /VERYSILENT** for the signed-in user, or **/VERYSILENT /ALLUSERS** from an administrator prompt for everyone on the computer.
-
-### Building the installer
-
-**python build_installer.py** writes **Sanitize Setup.exe** (about 14 MB) one level up, next to this folder: the project folder shows only the installer and **Source**, which holds everything else and is the repository, so the installer is never committed. Rebuild it after changing **sanitize_pptx.py**, **sanitize_desktop.py** or the icon.
-
-- It needs **Inno Setup 6.7** or later (**winget install JRSoftware.InnoSetup**) and is run with 64-bit Python 3.9 or later from **python.org**, with **tcl/tk and IDLE** ticked. That Python goes into the installer without its site-packages, test suite and IDLE, so its programs keep the Python Software Foundation's signature.
-- The installed copy uses only its own Python: other Pythons on the computer, and their packages, can't interfere.
-- **Sanitize.iss** is the Inno Setup script it compiles. Never change its **AppId**: that is what lets a newer installer update an installed copy instead of adding a second one.
-
-To try a change before building, run **pythonw sanitize_desktop.py**.
-
-The icon, in light and dark mode alike, is **sanitize.ico**: the app's card with the Prezlab **pl:** logomark, in the brand colors. Its source is **sanitize.svg**. After changing the SVG, run **python build_icon.py** to rebuild the .ico (Microsoft Edge renders each size), then rebuild the installer, which also renders its wizard images from the SVG.
-
 ## Browser view
 
-**python sanitize_app.py** opens the same tool as a page in the browser, laid out like the add-in and with slide previews: open a deck, then choose **Mask Keywords**, **Mask All** or **Restore**. It has no **Full masking** option yet: use the desktop app or **--all --titles** for that. Preview highlights what will be masked before you confirm. Masking gives two downloads, the redacted deck and the restore key: browsers save them to Downloads, so move the key somewhere safe and never send it. Restore lists the slides to check for layout.
+**python sanitize_app.py** opens the same tool as a page in the browser, laid out like the add-in and with slide previews: open a deck, then choose **Mask Keywords**, **Mask All** or **Restore**. It has no **Full masking** option yet: use the web version or **--all --titles** for that. Preview highlights what will be masked before you confirm. Masking gives two downloads, the redacted deck and the restore key: browsers save them to Downloads, so move the key somewhere safe and never send it. Restore lists the slides to check for layout.
 
 - It runs on this computer only (127.0.0.1) and loads nothing from the internet. Close the window running the script to stop it.
 - Slide previews are exported with PowerPoint, so they need PowerPoint on Windows; everything else works without it. Only the first 60 slides are shown.
@@ -97,11 +64,11 @@ All text, slide titles included, becomes realistic fictional text of about the s
 - Claude Opus 5.5 writes the text, one invented company and storyline for the whole deck, in Arabic where the original is Arabic. A request Claude declines is retried on a fallback model.
 - Text with no reply shows **[X]**, and the page says how many. Dummy text that runs much longer than the original is cut at a word.
 - Edits to dummy text work like edits to **[X]**: retype it and that text comes back whole, in one formatting, and the slide is listed to check.
-- The PowerPoint add-in's C# port doesn't know dummy content yet: restore a dummy deck with this tool or the desktop app.
+- The PowerPoint add-in's C# port doesn't know dummy content yet: restore a dummy deck with this tool or the web version.
 
 ## Using it from other code
 
-These functions do the same work as the commands on files held in memory: decks and keys go in and come out as bytes, and nothing is read from or written to disk or printed. **sanitize_desktop.py** and **sanitize_app.py** are built on them.
+These functions do the same work as the commands on files held in memory: decks and keys go in and come out as bytes, and nothing is read from or written to disk or printed. **sanitize_app.py** and the web version (**webapp/bridge.py**) are built on them.
 
 The PowerPoint add-in does not run this file. It uses a C# port that lives with the add-in's code, not in this repository, so a change to the masking or restore logic here needs the same change there. The port has no **--titles** yet.
 
